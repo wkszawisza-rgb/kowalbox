@@ -31,7 +31,6 @@
 <input type="file" id="plik" accept=".csv,.CSV,.txt">
 <div id="info"></div>
 <div id="wynik" hidden>
-  <p><label><input type="checkbox" id="liczby"> Usuń też większe liczby w nawiasach, np. (11)</label></p>
   <div id="tygodnie" role="group" aria-label="Wybierz tydzień"></div>
   <button id="kopiuj">Kopiuj ten tydzień</button><button id="pobierz">Pobierz wszystko jako Excel</button><span id="stan" role="status"></span>
   <div id="tabela"></div>
@@ -75,12 +74,10 @@ function isoWeek(d) { // d = poniedziałek
   var w = 1 + Math.round((t - mondayOf(jan4)) / (7 * 86400000));
   return { year: y, week: w };
 }
-// Bez żadnych spacji, także twardych i niewidocznych.
-function clean(s) { return String(s == null ? '' : s).replace(/[\s\u00A0\u200B\uFEFF]+/g, ''); }
-// Liczby w nawiasach: (2) i (3) znikają zawsze, większe tylko gdy zaznaczone jest pole na stronie.
-var bezLiczb = false;
-function cleanPlace(s) { return clean(s).replace(bezLiczb ? /\(\d+\)/g : /\([23]\)/g, ''); }
-function label(e) { return e.place + (e.n > 3 && !bezLiczb ? '(' + e.n + ')' : ''); }
+// Nazwa bez spacji (także twardych i niewidocznych) i bez liczb w nawiasach,
+// żeby Duplicate Values w Excelu widział "balam", "balam " i "balam (2)" jako to samo.
+function clean(s) { return String(s == null ? '' : s).replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]+/g, ''); }
+function cleanPlace(s) { return clean(s).replace(/\(\d*\)/g, ''); }
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -104,9 +101,7 @@ function buildData(rows) {
     var dayIdx = (d.getUTCDay() + 6) % 7;
     var day = weeks[key].days[dayIdx];
     if (!day[w]) day[w] = [];
-    var found = null;
-    day[w].forEach(function (x) { if (x.place === p) found = x; });
-    if (found) found.n++; else day[w].push({ place: p, n: 1 });
+    if (!day[w].some(function (x) { return x.place === p; })) day[w].push({ place: p });
   });
   var list = Object.keys(weeks).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return weeks[k]; });
   return { workers: workers, weeks: list, total: total, bad: bad };
@@ -151,7 +146,7 @@ function buildXml(data) {
       for (var i = 0; i < rowsN; i++) {
         out.push('<Row>' + cell(i + 1, 'n') + W.map(function (w) {
           var e = day[w] && day[w][i];
-          return (e ? cell(label(e), 'c') : cell('', 'c'));
+          return (e ? cell(e.place, 'c') : cell('', 'c'));
         }).join('') + '</Row>');
       }
       out.push('<Row/>');
@@ -176,7 +171,7 @@ function weekRows(data, wk) {
     for (var i = 0; i < Math.max(maxRows, 15); i++) {
       out.push([['n', i + 1, 1]].concat(W.map(function (w) {
         var e = day[w] && day[w][i];
-        return ['c', e ? label(e) : '', 1];
+        return ['c', e ? e.place : '', 1];
       })));
     }
     out.push([['', '', W.length + 1]]);
@@ -201,19 +196,13 @@ function weekText(data, wk) {
 
 // ---------- strona ----------
 if (typeof document !== 'undefined') {
-  var wiersze = null, fileName = 'workplan.xls', dane = null, wybrany = 0;
+  var fileName = 'workplan.xls', dane = null, wybrany = 0;
   var $ = function (id) { return document.getElementById(id); };
   var pokaz = function (i) {
     wybrany = i; $('stan').textContent = '';
     Array.prototype.forEach.call($('tygodnie').children, function (b, k) { b.setAttribute('aria-pressed', k === i ? 'true' : 'false'); });
     $('tabela').innerHTML = weekHtml(dane, dane.weeks[i]);
   };
-  try { bezLiczb = localStorage.getItem('raport-bez-liczb') === '1'; } catch (e) {}
-  $('liczby').checked = bezLiczb;
-  $('liczby').addEventListener('change', function () {
-    bezLiczb = this.checked; try { localStorage.setItem('raport-bez-liczb', bezLiczb ? '1' : '0'); } catch (e) {}
-    dane = buildData(wiersze); pokaz(wybrany);
-  });
   $('kopiuj').addEventListener('click', function () {
     var wk = dane.weeks[wybrany], html = weekHtml(dane, wk), text = weekText(dane, wk);
     var ok = function () { $('stan').textContent = 'Skopiowane. W Excelu kliknij komórkę A1 i naciśnij Ctrl+V.'; };
@@ -245,7 +234,7 @@ if (typeof document !== 'undefined') {
           'Tygodni (zakładek): <b>' + data.weeks.length + '</b><br>Zakres: ' + fmtFull(first) + ' – ' + fmtFull(last) +
           (data.bad ? '<br><span class="err">Pominięte wiersze bez poprawnej daty: ' + data.bad + '</span>' : '');
         // Zakładki tygodni; od razu otwarty bieżący tydzień, a jak go nie ma, to pierwszy.
-        dane = data; wiersze = rows; $('tygodnie').innerHTML = '';
+        dane = data; $('tygodnie').innerHTML = '';
         var t = new Date(), dzis = mondayOf(new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()))).getTime(), start = 0;
         data.weeks.forEach(function (wk, i) {
           if (wk.monday.getTime() === dzis) start = i;
