@@ -31,6 +31,7 @@
 <input type="file" id="plik" accept=".csv,.CSV,.txt">
 <div id="info"></div>
 <div id="wynik" hidden>
+  <p><label><input type="checkbox" id="liczby"> Usuń też większe liczby w nawiasach, np. (11)</label></p>
   <div id="tygodnie" role="group" aria-label="Wybierz tydzień"></div>
   <button id="kopiuj">Kopiuj ten tydzień</button><button id="pobierz">Pobierz wszystko jako Excel</button><span id="stan" role="status"></span>
   <div id="tabela"></div>
@@ -74,7 +75,12 @@ function isoWeek(d) { // d = poniedziałek
   var w = 1 + Math.round((t - mondayOf(jan4)) / (7 * 86400000));
   return { year: y, week: w };
 }
-function clean(s) { return String(s == null ? '' : s).replace(/^[\s\u00A0\u200B\uFEFF]+|[\s\u00A0\u200B\uFEFF]+$/g, ''); }
+// Bez żadnych spacji, także twardych i niewidocznych.
+function clean(s) { return String(s == null ? '' : s).replace(/[\s\u00A0\u200B\uFEFF]+/g, ''); }
+// Liczby w nawiasach: (2) i (3) znikają zawsze, większe tylko gdy zaznaczone jest pole na stronie.
+var bezLiczb = false;
+function cleanPlace(s) { return clean(s).replace(bezLiczb ? /\(\d+\)/g : /\([23]\)/g, ''); }
+function label(e) { return e.place + (e.n > 3 && !bezLiczb ? '(' + e.n + ')' : ''); }
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -90,7 +96,7 @@ function buildData(rows) {
   rows.slice(1).forEach(function (r) {
     var d = parseDate(r[iD] || '');
     if (!d) { bad++; return; }
-    var w = clean(r[iW]), p = clean(r[iP]);
+    var w = clean(r[iW]), p = cleanPlace(r[iP]);
     total++;
     if (workers.indexOf(w) < 0) workers.push(w);
     var mon = mondayOf(d), key = mon.getTime();
@@ -145,7 +151,7 @@ function buildXml(data) {
       for (var i = 0; i < rowsN; i++) {
         out.push('<Row>' + cell(i + 1, 'n') + W.map(function (w) {
           var e = day[w] && day[w][i];
-          return (e ? cell(e.place + (e.n > 1 ? ' (' + e.n + ')' : ''), 'c') : cell('', 'c'));
+          return (e ? cell(label(e), 'c') : cell('', 'c'));
         }).join('') + '</Row>');
       }
       out.push('<Row/>');
@@ -170,7 +176,7 @@ function weekRows(data, wk) {
     for (var i = 0; i < Math.max(maxRows, 15); i++) {
       out.push([['n', i + 1, 1]].concat(W.map(function (w) {
         var e = day[w] && day[w][i];
-        return ['c', e ? e.place + (e.n > 1 ? ' (' + e.n + ')' : '') : '', 1];
+        return ['c', e ? label(e) : '', 1];
       })));
     }
     out.push([['', '', W.length + 1]]);
@@ -195,13 +201,19 @@ function weekText(data, wk) {
 
 // ---------- strona ----------
 if (typeof document !== 'undefined') {
-  var xmlOut = '', fileName = 'workplan.xls', dane = null, wybrany = 0;
+  var wiersze = null, fileName = 'workplan.xls', dane = null, wybrany = 0;
   var $ = function (id) { return document.getElementById(id); };
   var pokaz = function (i) {
     wybrany = i; $('stan').textContent = '';
     Array.prototype.forEach.call($('tygodnie').children, function (b, k) { b.setAttribute('aria-pressed', k === i ? 'true' : 'false'); });
     $('tabela').innerHTML = weekHtml(dane, dane.weeks[i]);
   };
+  try { bezLiczb = localStorage.getItem('raport-bez-liczb') === '1'; } catch (e) {}
+  $('liczby').checked = bezLiczb;
+  $('liczby').addEventListener('change', function () {
+    bezLiczb = this.checked; try { localStorage.setItem('raport-bez-liczb', bezLiczb ? '1' : '0'); } catch (e) {}
+    dane = buildData(wiersze); pokaz(wybrany);
+  });
   $('kopiuj').addEventListener('click', function () {
     var wk = dane.weeks[wybrany], html = weekHtml(dane, wk), text = weekText(dane, wk);
     var ok = function () { $('stan').textContent = 'Skopiowane. W Excelu kliknij komórkę A1 i naciśnij Ctrl+V.'; };
@@ -227,14 +239,13 @@ if (typeof document !== 'undefined') {
         if (rows.length < 2) throw new Error('Pusty plik albo zły format.');
         var data = buildData(rows);
         if (!data.weeks.length) throw new Error('Nie znalazłem żadnych dat (format dd/mm/rrrr).');
-        xmlOut = buildXml(data);
         var first = data.weeks[0].monday, last = addDays(data.weeks[data.weeks.length - 1].monday, 6);
         fileName = 'workplan_' + fmtFull(first).replace(/\./g, '-') + '_' + fmtFull(last).replace(/\./g, '-') + '.xls';
         info.innerHTML = 'Zadań: <b>' + data.total + '</b><br>Pracowników: <b>' + data.workers.length + '</b> (' + esc(data.workers.join(', ')) + ')<br>' +
           'Tygodni (zakładek): <b>' + data.weeks.length + '</b><br>Zakres: ' + fmtFull(first) + ' – ' + fmtFull(last) +
           (data.bad ? '<br><span class="err">Pominięte wiersze bez poprawnej daty: ' + data.bad + '</span>' : '');
         // Zakładki tygodni; od razu otwarty bieżący tydzień, a jak go nie ma, to pierwszy.
-        dane = data; $('tygodnie').innerHTML = '';
+        dane = data; wiersze = rows; $('tygodnie').innerHTML = '';
         var t = new Date(), dzis = mondayOf(new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()))).getTime(), start = 0;
         data.weeks.forEach(function (wk, i) {
           if (wk.monday.getTime() === dzis) start = i;
@@ -247,7 +258,7 @@ if (typeof document !== 'undefined') {
     r.readAsText(f, 'UTF-8');
   });
   document.getElementById('pobierz').addEventListener('click', function () {
-    var blob = new Blob([xmlOut], { type: 'application/vnd.ms-excel' });
+    var blob = new Blob([buildXml(dane)], { type: 'application/vnd.ms-excel' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = fileName;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
