@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="/ikona.svg" type="image/svg+xml">
+<title>Raport tygodniowy</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  button { padding: 10px 18px; font-size: 15px; margin-top: 12px; }
+  #info { margin-top: 18px; line-height: 1.6; }
+  .err { color: #b00020; font-weight: bold; }
+</style>
+</head>
+<body>
+<h2>Raport CSV &rarr; Excel (zakładka na tydzień)</h2>
+<p>Wybierz plik CSV z raportem. Dowolny zakres dat (tydzień, miesiąc, rok).</p>
+<p>Plik zostaje na tym komputerze. Strona niczego nie wysyła.</p>
+<input type="file" id="plik" accept=".csv,.CSV,.txt">
+<div id="info"></div>
+<button id="pobierz" style="display:none">Pobierz Excel</button>
+
+<script>
+// ---------- logika ----------
+function parseCSV(text) {
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  var firstLine = text.split(/\r?\n/)[0] || '';
+  var delim = (firstLine.split(';').length > firstLine.split(',').length) ? ';' : ',';
+  var rows = [], row = [], cur = '', inQ = false;
+  for (var i = 0; i < text.length; i++) {
+    var c = text[i];
+    if (inQ) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
+      else cur += c;
+    } else if (c === '"') inQ = true;
+    else if (c === delim) { row.push(cur); cur = ''; }
+    else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (c !== '\r') cur += c;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(function (r) { return r.join('').trim() !== ''; });
+}
+
+function parseDate(s) { // dd/mm/yyyy [hh:mm]
+  var m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s.trim());
+  if (!m) return null;
+  return new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]));
+}
+function addDays(d, n) { return new Date(d.getTime() + n * 86400000); }
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function fmt(d) { return pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1); }
+function fmtFull(d) { return pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear(); }
+function mondayOf(d) { var wd = (d.getUTCDay() + 6) % 7; return addDays(d, -wd); } // pon=0
+function isoWeek(d) { // d = poniedziałek
+  var t = addDays(d, 3); // czwartek tego tygodnia
+  var y = t.getUTCFullYear();
+  var jan4 = new Date(Date.UTC(y, 0, 4));
+  var w = 1 + Math.round((t - mondayOf(jan4)) / (7 * 86400000));
+  return { year: y, week: w };
+}
+function clean(s) { return String(s == null ? '' : s).replace(/^[\s\u00A0\u200B\uFEFF]+|[\s\u00A0\u200B\uFEFF]+$/g, ''); }
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+var DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function buildData(rows) {
+  var head = rows[0].map(function (h) { return h.trim().toLowerCase(); });
+  function col(name, fallback) { var i = head.indexOf(name); return i >= 0 ? i : fallback; }
+  var iW = col('collector id', 1), iD = col('date assigned', 2), iP = col('record id', 7);
+
+  var workers = [], weeks = {}, total = 0, bad = 0;
+  rows.slice(1).forEach(function (r) {
+    var d = parseDate(r[iD] || '');
+    if (!d) { bad++; return; }
+    var w = clean(r[iW]), p = clean(r[iP]);
+    total++;
+    if (workers.indexOf(w) < 0) workers.push(w);
+    var mon = mondayOf(d), key = mon.getTime();
+    if (!weeks[key]) weeks[key] = { monday: mon, days: [{}, {}, {}, {}, {}, {}, {}] };
+    var dayIdx = (d.getUTCDay() + 6) % 7;
+    var day = weeks[key].days[dayIdx];
+    if (!day[w]) day[w] = [];
+    var found = null;
+    day[w].forEach(function (x) { if (x.place === p) found = x; });
+    if (found) found.n++; else day[w].push({ place: p, n: 1 });
+  });
+  var list = Object.keys(weeks).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return weeks[k]; });
+  return { workers: workers, weeks: list, total: total, bad: bad };
+}
+
+function cell(text, style, merge) {
+  return '<Cell' + (style ? ' ss:StyleID="' + style + '"' : '') + (merge ? ' ss:MergeAcross="' + merge + '"' : '') +
+    '><Data ss:Type="' + (typeof text === 'number' ? 'Number' : 'String') + '">' + esc(text) + '</Data></Cell>';
+}
+function emptyCell() { return '<Cell/>'; }
+
+function buildXml(data) {
+  var W = data.workers, out = [];
+  out.push('<?xml version="1.0" encoding="UTF-8"?>');
+  out.push('<?mso-application progid="Excel.Sheet"?>');
+  out.push('<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">');
+  out.push('<Styles>' +
+    '<Style ss:ID="day"><Font ss:Bold="1" ss:Size="12"/><Interior ss:Color="#D9E1F2" ss:Pattern="Solid"/></Style>' +
+    '<Style ss:ID="wk"><Font ss:Bold="1"/><Alignment ss:Horizontal="Center"/><Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
+    '<Style ss:ID="h"><Font ss:Bold="1"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
+    '<Style ss:ID="c"><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
+    '<Style ss:ID="n"><Alignment ss:Horizontal="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
+    '</Styles>');
+
+  var used = {};
+  data.weeks.forEach(function (wk) {
+    var iw = isoWeek(wk.monday);
+    var name = iw.year + '-T' + pad(iw.week) + ' ' + fmt(wk.monday) + '-' + fmt(addDays(wk.monday, 6));
+    var base = name, k = 2;
+    while (used[name]) { name = base + '_' + k++; }
+    used[name] = 1;
+
+    out.push('<Worksheet ss:Name="' + esc(name) + '"><Table>');
+    out.push('<Column ss:Width="30"/>' + '<Column ss:Width="150"/>'.repeat(Math.max(W.length, 1)));
+    wk.days.forEach(function (day, di) {
+      var maxRows = 0;
+      W.forEach(function (w) { if (day[w] && day[w].length > maxRows) maxRows = day[w].length; });
+      out.push('<Row>' + cell(DAYS[di] + ' ' + fmtFull(addDays(wk.monday, di)), 'day', W.length) + '</Row>');
+      out.push('<Row>' + emptyCell() + W.map(function (w) { return cell(w, 'wk'); }).join('') + '</Row>');
+      out.push('<Row>' + cell('No', 'h') + W.map(function () { return cell('Place', 'h'); }).join('') + '</Row>');
+      var rowsN = Math.max(maxRows, 15);
+      for (var i = 0; i < rowsN; i++) {
+        out.push('<Row>' + cell(i + 1, 'n') + W.map(function (w) {
+          var e = day[w] && day[w][i];
+          return (e ? cell(e.place + (e.n > 1 ? ' (' + e.n + ')' : ''), 'c') : cell('', 'c'));
+        }).join('') + '</Row>');
+      }
+      out.push('<Row/>');
+    });
+    out.push('</Table></Worksheet>');
+  });
+  out.push('</Workbook>');
+  return out.join('\n');
+}
+
+// ---------- strona ----------
+if (typeof document !== 'undefined') {
+  var xmlOut = '', fileName = 'workplan.xls';
+  document.getElementById('plik').addEventListener('change', function (ev) {
+    var f = ev.target.files[0], info = document.getElementById('info'), btn = document.getElementById('pobierz');
+    btn.style.display = 'none'; info.innerHTML = '';
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function () {
+      try {
+        var rows = parseCSV(r.result);
+        if (rows.length < 2) throw new Error('Pusty plik albo zły format.');
+        var data = buildData(rows);
+        if (!data.weeks.length) throw new Error('Nie znalazłem żadnych dat (format dd/mm/rrrr).');
+        xmlOut = buildXml(data);
+        var first = data.weeks[0].monday, last = addDays(data.weeks[data.weeks.length - 1].monday, 6);
+        fileName = 'workplan_' + fmtFull(first).replace(/\./g, '-') + '_' + fmtFull(last).replace(/\./g, '-') + '.xls';
+        info.innerHTML = 'Zadań: <b>' + data.total + '</b><br>Pracowników: <b>' + data.workers.length + '</b> (' + esc(data.workers.join(', ')) + ')<br>' +
+          'Tygodni (zakładek): <b>' + data.weeks.length + '</b><br>Zakres: ' + fmtFull(first) + ' – ' + fmtFull(last) +
+          (data.bad ? '<br><span class="err">Pominięte wiersze bez poprawnej daty: ' + data.bad + '</span>' : '');
+        btn.style.display = 'inline-block';
+      } catch (e) { info.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+    };
+    r.readAsText(f, 'UTF-8');
+  });
+  document.getElementById('pobierz').addEventListener('click', function () {
+    var blob = new Blob([xmlOut], { type: 'application/vnd.ms-excel' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = fileName;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  });
+}
+</script>
+</body>
+</html>
