@@ -18,7 +18,11 @@
   #tygodnie button[aria-pressed="true"] { background: #1f4e9c; border-color: #1f4e9c; color: #fff; font-weight: bold; }
   #kopiuj { background: #1f7a3d; color: #fff; border: 0; border-radius: 6px; font-weight: bold; cursor: pointer; }
   #pobierz { background: #fff; border: 1px solid #9aa5b8; border-radius: 6px; cursor: pointer; margin-left: 8px; }
-  #stan { margin-left: 12px; color: #1f7a3d; font-weight: bold; }
+  #doszablonu { background: #1f4e9c; color: #fff; border: 0; border-radius: 6px; font-weight: bold; cursor: pointer; margin-left: 8px; }
+  #pomoc { margin-top: 12px; max-width: 760px; line-height: 1.7; }
+  #pomoc summary { cursor: pointer; font-weight: bold; }
+  #pomoc button { margin: 0; padding: 4px 10px; font-size: 14px; cursor: pointer; }
+  #stan { margin: 12px 0 0; min-height: 1.3em; color: #1f7a3d; font-weight: bold; }
   #powtorki { margin-top: 16px; line-height: 1.6; }
   #powtorki b, .ile { color: #9C0006; }
   .ile { background: #FFC7CE; border-radius: 9px; padding: 1px 7px; margin-left: 6px; font-weight: bold; }
@@ -35,7 +39,19 @@
 <div id="info"></div>
 <div id="wynik" hidden>
   <div id="tygodnie" role="group" aria-label="Wybierz tydzień"></div>
-  <button id="kopiuj">Kopiuj ten tydzień</button><button id="pobierz">Pobierz wszystko jako Excel</button><span id="stan" role="status"></span>
+  <button id="kopiuj">Kopiuj ten tydzień</button><button id="doszablonu">Kopiuj do szablonu (kolorowe komórki)</button><button id="pobierz">Pobierz wszystko jako Excel</button>
+  <p id="stan" role="status"></p>
+  <details id="pomoc"><summary>Jak zrobić szablon z kolorowaniem (tylko raz)</summary>
+    <ol>
+      <li>W Excelu otwórz pusty arkusz. Kliknij tutaj <button type="button" id="s1">Kopiuj pusty szablon</button>, potem w Excelu komórkę A1 i Ctrl+V. Nic nie odklikuj, wszystko ma zostać zaznaczone.</li>
+      <li>Kliknij tutaj <button type="button" id="s2">Kopiuj regułę koloru</button>.</li>
+      <li>W Excelu: Home → Conditional Formatting → New Rule → „Use a formula to determine which cells to format”. W pole wklej regułę (Ctrl+V).</li>
+      <li>Tam kliknij Format… → zakładka Fill → jasny czerwony → OK → OK.</li>
+      <li>Kliknij dwa razy nazwę arkusza na dole, wpisz SZABLON i zapisz plik.</li>
+    </ol>
+    <p>Excel nie przyjmuje reguły? Użyj <button type="button" id="s3">wersji ze średnikami</button>.</p>
+    <p><b>Potem co tydzień:</b> przytrzymaj Ctrl i przeciągnij zakładkę SZABLON w bok (powstanie jej kopia), tutaj kliknij „Kopiuj do szablonu”, a w kopii komórkę A1 i Ctrl+V.</p>
+  </details>
   <div id="powtorki"></div>
   <div id="tabela"></div>
 </div>
@@ -234,15 +250,47 @@ function copyHtml(data, wk) {
       rows.push('<tr>' + td(CSS.n, i + 1) + data.workers.map(function (w) { var e = day[w] && day[w][i]; return td(CSS.c + TXT, e ? e.place : ''); }).join('') +
         td(WARN, '', wz ? ' x:fmla="' + esc('=' + wz) + '"' : '') + '</tr>');
     }
-    var date = 'DATE(' + d.getUTCFullYear() + ',' + (d.getUTCMonth() + 1) + ',' + d.getUTCDate() + ')';
-    var head = '=IF(' + sum.join('&') + '="",' + date + ',"' + title + '     POWTÓRKA: "&' + sum.join('&') + ')';
-    out.push('<tr>' + td(CSS.day + "mso-number-format:'\\[$-409\\]dddd\\\\ dd\\\\\\.mm\\\\\\.yyyy\\;\\;\\;\\[Red\\]\\@';", title, ' colspan="' + (W + 1) + '" x:fmla="' + esc(head) + '"') + '</tr>');
+    // Napis o powtórce stoi w czwartej kolumnie, obok daty. Bez scalania komórek, żeby dało się wkleić drugi raz w to samo miejsce.
+    var at = Math.max(4, W < 3 ? W + 2 : 4), head = '=IF(' + sum.join('&') + '="","","POWTÓRKA: "&' + sum.join('&') + ')', bar = '';
+    for (var q = 1; q <= Math.max(W + 1, at); q++) bar += q === 1 ? td(CSS.day + TXT, title) : td(CSS.day + (q === at ? 'color:#C00000;' : ''), '', q === at ? ' x:fmla="' + esc(head) + '"' : '');
+    out.push('<tr>' + bar + '</tr>');
     out.push('<tr>' + td('', '') + data.workers.map(function (w) { return td(CSS.wk + TXT, w); }).join('') + '</tr>');
     out.push('<tr>' + td(CSS.h, 'No') + data.workers.map(function () { return td(CSS.h, 'Place'); }).join('') + td(WARN, 'Powtórki') + '</tr>');
-    out = out.concat(rows); out.push('<tr>' + td('', '', ' colspan="' + (W + 2) + '"') + '</tr>');
+    out = out.concat(rows); out.push('<tr>' + td('', '') + '</tr>');
     row = first + N + 1;
   });
   return '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><meta name="ProgId" content="Excel.Sheet"></head><body><table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;">' + out.join('') + '</table></body></html>';
+}
+// Szablon: pusta siatka o stałym układzie. Regułę koloru ustawia się w nim raz, a potem wkleja się sam tekst, który reguły nie kasuje.
+var SW = 20, SK = 15, SB = SW + 4; // miejsc na dzień, osób, wierszy na cały dzień
+function szablonHtml() {
+  var out = [], T = "mso-number-format:'\\@';", td = function (css, t) { return '<td style="' + css + 'white-space:nowrap;">' + esc(t) + '</td>'; };
+  var rep = function (css, t) { var o = ''; for (var i = 0; i < SK; i++) o += td(css + T, t); return o; };
+  for (var d = 0; d < 7; d++) {
+    out.push(td(CSS.day + T, DAYS[d]) + rep(CSS.day, '')); out.push(td('', '') + rep(CSS.wk, '')); out.push(td(CSS.h, 'No') + rep(CSS.h, ''));
+    for (var i = 0; i < SW; i++) out.push(td(CSS.n, i + 1) + rep(CSS.c, ''));
+    out.push(td('', ''));
+  }
+  return '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><meta name="ProgId" content="Excel.Sheet"></head><body><table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;"><tr>' + out.join('</tr><tr>') + '</tr></table></body></html>';
+}
+// Zawsze ten sam rozmiar, puste miejsca też, żeby nie zostało nic z poprzedniego tygodnia. null = nie mieści się.
+function szablonText(data, wk) {
+  var W = data.workers, out = [], fits = W.length <= SK, line = function (first, f) {
+    var c = [first]; for (var i = 0; i < SK; i++) c.push(i < W.length ? f(W[i]) : ''); return c.map(function (v) { return String(v).replace(/[\t\r\n]+/g, ' '); }).join('\t');
+  };
+  wk.days.forEach(function (day, di) {
+    out.push(line(DAYS[di] + ' ' + fmtFull(addDays(wk.monday, di)), function () { return ''; }));
+    out.push(line('', function (w) { return w; })); out.push(line('No', function () { return 'Place'; }));
+    W.forEach(function (w) { if (day[w] && day[w].length > SW) fits = false; });
+    for (var i = 0; i < SW; i++) out.push(line(i + 1, function (w) { var e = day[w] && day[w][i]; return e ? e.place : ''; }));
+    out.push(line('', function () { return ''; }));
+  });
+  return fits ? out.join('\r\n') : null;
+}
+// Reguła nie wskazuje żadnej konkretnej komórki (tylko ROW i COLUMN), więc przeciąganie jej nie psuje.
+function regula(sep) {
+  var x = 'INDEX($A:$' + letter(SK + 1) + ',ROW(),COLUMN())';
+  return ('=AND(COLUMN()>1,ROW()<=' + SB * 7 + ',MOD(ROW()-1,' + SB + ')>2,' + x + '<>"",SUMPRODUCT(--(SUBSTITUTE(OFFSET($A$1,INT((SUM(ROW())-1)/' + SB + ')*' + SB + '+3,1,' + SW + ',' + SK + ')," ","")=SUBSTITUTE(' + x + '," ","")))>1)').replace(/,/g, sep);
 }
 function weekText(data, wk) {
   return weekRows(data, wk).map(function (r) { return r.map(function (c) { return String(c[1]).replace(/[\t\r\n]+/g, ' '); }).join('\t'); }).join('\r\n');
@@ -262,20 +310,31 @@ if (typeof document !== 'undefined') {
     $('powtorki').innerHTML = l.length ? 'To samo miejsce w ten sam dzień, zaznaczone na czerwono:<br>' + l.join('<br>') : 'W tym tygodniu nic się nie powtarza w ten sam dzień.';
     $('tabela').innerHTML = weekHtml(dane, wk);
   };
-  $('kopiuj').addEventListener('click', function () {
-    var wk = dane.weeks[wybrany], html = copyHtml(dane, wk), text = weekText(dane, wk), done = false;
-    var ok = function () { $('stan').textContent = 'Skopiowane. W Excelu kliknij komórkę A1 w pustym arkuszu i naciśnij Ctrl+V. Gdy potem miejsce powtórzy się w jednym dniu, przy tym dniu pojawi się czerwony napis.'; };
-    // Ten sposób kopiuje całość razem z wzorami. Nowszy sposób przeglądarki wzory wycina, więc jest tylko na wypadek kłopotów.
-    var h = function (e) { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); done = true; };
+  // Kopiuje całość razem z wzorami. Nowszy sposób przeglądarki wzory wycina, więc jest tylko na wypadek kłopotów.
+  var doSchowka = function (html, text, msg) {
+    var done = false, ok = function () { $('stan').textContent = msg; }, zle = function () { $('stan').textContent = 'Przeglądarka nie pozwoliła skopiować. Spróbuj jeszcze raz.'; };
+    var h = function (e) { if (html) e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); done = true; };
     var r = document.createRange(), sel = window.getSelection();
-    r.selectNodeContents($('tabela')); sel.removeAllRanges(); sel.addRange(r);
-    document.addEventListener('copy', h); try { document.execCommand('copy'); } catch (e) {} document.removeEventListener('copy', h);
-    if (done) { sel.removeAllRanges(); ok(); return; }
-    var kiepsko = function () { $('stan').textContent = 'Tabela jest zaznaczona. Naciśnij Ctrl+C.'; };
+    r.selectNodeContents(document.querySelector('h2')); sel.removeAllRanges(); sel.addRange(r);
+    document.addEventListener('copy', h); try { document.execCommand('copy'); } catch (e) {} document.removeEventListener('copy', h); sel.removeAllRanges();
+    if (done) { ok(); return; }
     if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
-      navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]).then(ok, kiepsko);
-    } else kiepsko();
+      var o = { 'text/plain': new Blob([text], { type: 'text/plain' }) }; if (html) o['text/html'] = new Blob([html], { type: 'text/html' });
+      navigator.clipboard.write([new ClipboardItem(o)]).then(ok, zle);
+    } else zle();
+  };
+  $('kopiuj').addEventListener('click', function () {
+    var wk = dane.weeks[wybrany];
+    doSchowka(copyHtml(dane, wk), weekText(dane, wk), 'Skopiowane. W Excelu kliknij komórkę A1 w pustym arkuszu i naciśnij Ctrl+V. Gdy potem miejsce powtórzy się w jednym dniu, obok daty pojawi się czerwony napis.');
   });
+  $('doszablonu').addEventListener('click', function () {
+    var t = szablonText(dane, dane.weeks[wybrany]);
+    if (t === null) { $('stan').textContent = 'Ten tydzień nie mieści się w szablonie (najwyżej ' + SK + ' osób i ' + SW + ' miejsc na dzień). Użyj „Kopiuj ten tydzień”.'; return; }
+    doSchowka(null, t, 'Skopiowane. W Excelu zrób kopię arkusza SZABLON, kliknij w niej komórkę A1 i naciśnij Ctrl+V.');
+  });
+  $('s1').addEventListener('click', function () { doSchowka(szablonHtml(), '', 'Pusty szablon skopiowany. Kliknij A1 w pustym arkuszu i naciśnij Ctrl+V.'); });
+  $('s2').addEventListener('click', function () { doSchowka(null, regula(','), 'Reguła skopiowana. Wklej ją w Excelu w pole wzoru.'); });
+  $('s3').addEventListener('click', function () { doSchowka(null, regula(';'), 'Reguła ze średnikami skopiowana. Wklej ją w Excelu w pole wzoru.'); });
   document.getElementById('plik').addEventListener('change', function (ev) {
     var f = ev.target.files[0], info = document.getElementById('info');
     $('wynik').hidden = true; document.body.className = ''; info.innerHTML = '';
