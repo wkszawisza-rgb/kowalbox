@@ -19,6 +19,9 @@
   #kopiuj { background: #1f7a3d; color: #fff; border: 0; border-radius: 6px; font-weight: bold; cursor: pointer; }
   #pobierz { background: #fff; border: 1px solid #9aa5b8; border-radius: 6px; cursor: pointer; margin-left: 8px; }
   #stan { margin-left: 12px; color: #1f7a3d; font-weight: bold; }
+  #powtorki { margin-top: 16px; line-height: 1.6; }
+  #powtorki b, .ile { color: #9C0006; }
+  .ile { background: #FFC7CE; border-radius: 9px; padding: 1px 7px; margin-left: 6px; font-weight: bold; }
   #tabela { overflow-x: auto; margin-top: 16px; }
   #tabela table { font-size: 14px; }
   [hidden] { display: none !important; }
@@ -33,6 +36,7 @@
 <div id="wynik" hidden>
   <div id="tygodnie" role="group" aria-label="Wybierz tydzień"></div>
   <button id="kopiuj">Kopiuj ten tydzień</button><button id="pobierz">Pobierz wszystko jako Excel</button><span id="stan" role="status"></span>
+  <div id="powtorki"></div>
   <div id="tabela"></div>
 </div>
 
@@ -101,12 +105,27 @@ function buildData(rows) {
     var dayIdx = (d.getUTCDay() + 6) % 7;
     var day = weeks[key].days[dayIdx];
     if (!day[w]) day[w] = [];
-    if (!day[w].some(function (x) { return x.place === p; })) day[w].push({ place: p });
+    if (!day[w].some(function (x) { return x.place.toLowerCase() === p.toLowerCase(); })) day[w].push({ place: p });
   });
   var list = Object.keys(weeks).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return weeks[k]; });
-  return { workers: workers, weeks: list, total: total, bad: bad };
+  // Powtórki: to samo miejsce u co najmniej dwóch osób w ten sam dzień.
+  var dups = 0;
+  list.forEach(function (wk) {
+    wk.dups = wk.days.map(function (day) {
+      var m = {}, out = {};
+      workers.forEach(function (w) { (day[w] || []).forEach(function (x) {
+        var k = '_' + x.place.toLowerCase(); if (!x.place) return;
+        (m[k] = m[k] || { place: x.place, who: [] }).who.push(w);
+      }); });
+      Object.keys(m).forEach(function (k) { if (m[k].who.length > 1) out[k] = m[k]; });
+      return out;
+    });
+    wk.dupN = wk.dups.reduce(function (a, d) { return a + Object.keys(d).length; }, 0); dups += wk.dupN;
+  });
+  return { workers: workers, weeks: list, total: total, bad: bad, dups: dups };
 }
 
+function isDup(wk, di, e) { return !!(e && wk.dups[di]['_' + e.place.toLowerCase()]); }
 function cell(text, style, merge) {
   return '<Cell' + (style ? ' ss:StyleID="' + style + '"' : '') + (merge ? ' ss:MergeAcross="' + merge + '"' : '') +
     '><Data ss:Type="' + (typeof text === 'number' ? 'Number' : 'String') + '">' + esc(text) + '</Data></Cell>';
@@ -123,6 +142,7 @@ function buildXml(data) {
     '<Style ss:ID="wk"><Font ss:Bold="1"/><Alignment ss:Horizontal="Center"/><Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
     '<Style ss:ID="h"><Font ss:Bold="1"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
     '<Style ss:ID="c"><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
+    '<Style ss:ID="dup"><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders><Font ss:Bold="1" ss:Color="#9C0006"/><Interior ss:Color="#FFC7CE" ss:Pattern="Solid"/></Style>' +
     '<Style ss:ID="n"><Alignment ss:Horizontal="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous"/><Border ss:Position="Left" ss:LineStyle="Continuous"/><Border ss:Position="Right" ss:LineStyle="Continuous"/><Border ss:Position="Top" ss:LineStyle="Continuous"/></Borders></Style>' +
     '</Styles>');
 
@@ -146,7 +166,7 @@ function buildXml(data) {
       for (var i = 0; i < rowsN; i++) {
         out.push('<Row>' + cell(i + 1, 'n') + W.map(function (w) {
           var e = day[w] && day[w][i];
-          return (e ? cell(e.place, 'c') : cell('', 'c'));
+          return (e ? cell(e.place, isDup(wk, di, e) ? 'dup' : 'c') : cell('', 'c'));
         }).join('') + '</Row>');
       }
       out.push('<Row/>');
@@ -171,7 +191,7 @@ function weekRows(data, wk) {
     for (var i = 0; i < Math.max(maxRows, 15); i++) {
       out.push([['n', i + 1, 1]].concat(W.map(function (w) {
         var e = day[w] && day[w][i];
-        return ['c', e ? e.place : '', 1];
+        return [isDup(wk, di, e) ? 'dup' : 'c', e ? e.place : '', 1];
       })));
     }
     out.push([['', '', W.length + 1]]);
@@ -181,7 +201,7 @@ function weekRows(data, wk) {
 var LINIA = 'border:1px solid #000;', CSS = {
   day: 'font-weight:bold;font-size:12pt;background:#D9E1F2;text-align:left;',
   wk: LINIA + 'font-weight:bold;text-align:center;background:#F2F2F2;',
-  h: LINIA + 'font-weight:bold;text-align:left;', c: LINIA + 'text-align:left;', n: LINIA + 'text-align:center;', '': '' };
+  h: LINIA + 'font-weight:bold;text-align:left;', c: LINIA + 'text-align:left;', dup: LINIA + 'text-align:left;font-weight:bold;color:#9C0006;background:#FFC7CE;', n: LINIA + 'text-align:center;', '': '' };
 function weekHtml(data, wk) {
   return '<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;">' + weekRows(data, wk).map(function (r) {
     return '<tr>' + r.map(function (c) {
@@ -189,6 +209,40 @@ function weekHtml(data, wk) {
       return '<td' + (c[2] > 1 ? ' colspan="' + c[2] + '"' : '') + ' style="' + CSS[c[0]] + 'white-space:nowrap;padding:2px 6px;height:15pt;' + (c[0] === 'n' ? '' : "mso-number-format:'\\@';") + '">' + esc(c[1]) + '</td>';
     }).join('') + '</tr>';
   }).join('') + '</table>';
+}
+// Wersja do schowka: bez kolorowania na stałe, za to z wzorami, które w Excelu liczą powtórki na żywo.
+// Wzory patrzą na miejsce w tabeli (OFFSET), a nie na konkretną komórkę, więc przeciąganie komórek ich nie psuje.
+function letter(n) { var t = ''; while (n > 0) { t = String.fromCharCode(65 + (n - 1) % 26) + t; n = Math.floor((n - 1) / 26); } return t; }
+function copyHtml(data, wk) {
+  var W = data.workers.length, K = letter(W + 2), row = 1, out = [];
+  var td = function (css, text, extra) { return '<td' + (extra || '') + ' style="' + css + 'white-space:nowrap;">' + esc(text) + '</td>'; };
+  var TXT = "mso-number-format:'\\@';", WARN = 'color:#C00000;font-weight:bold;text-align:left;';
+  wk.days.forEach(function (day, di) {
+    var maxRows = 0, d = addDays(wk.monday, di), title = DAYS[di] + ' ' + fmtFull(d);
+    data.workers.forEach(function (w) { if (day[w] && day[w].length > maxRows) maxRows = day[w].length; });
+    var N = Math.max(maxRows, 15), H = row, first = H + 3, sum = [], rows = [];
+    for (var i = 0; i < N; i++) {
+      var r = first + i, me = K + r, f = [], g = [];
+      sum.push(me);
+      for (var j = 0; j < W; j++) {
+        var x = 'OFFSET(' + me + ',0,' + (j - W) + ')';
+        var czy = 'IF(' + x + '="","",IF(SUMPRODUCT(--(SUBSTITUTE(OFFSET(' + me + ',' + (-i) + ',' + (-W) + ',' + N + ',' + W + ')," ","")=SUBSTITUTE(' + x + '," ","")))>1,' + x;
+        f.push(czy + '&" ("&OFFSET(' + me + ',' + (H + 1 - r) + ',' + (j - W) + ')&")  ",""))'); g.push(czy + '&"  ",""))');
+      }
+      // Excel przyjmuje wzór do 8192 znaków: przy bardzo wielu osobach wersja bez imion, a dalej bez wzoru.
+      var wz = f.join('&'); if (wz.length > 8000) wz = g.join('&'); if (wz.length > 8000) wz = '';
+      rows.push('<tr>' + td(CSS.n, i + 1) + data.workers.map(function (w) { var e = day[w] && day[w][i]; return td(CSS.c + TXT, e ? e.place : ''); }).join('') +
+        td(WARN, '', wz ? ' x:fmla="' + esc('=' + wz) + '"' : '') + '</tr>');
+    }
+    var date = 'DATE(' + d.getUTCFullYear() + ',' + (d.getUTCMonth() + 1) + ',' + d.getUTCDate() + ')';
+    var head = '=IF(' + sum.join('&') + '="",' + date + ',"' + title + '     POWTÓRKA: "&' + sum.join('&') + ')';
+    out.push('<tr>' + td(CSS.day + "mso-number-format:'\\[$-409\\]dddd\\\\ dd\\\\\\.mm\\\\\\.yyyy\\;\\;\\;\\[Red\\]\\@';", title, ' colspan="' + (W + 1) + '" x:fmla="' + esc(head) + '"') + '</tr>');
+    out.push('<tr>' + td('', '') + data.workers.map(function (w) { return td(CSS.wk + TXT, w); }).join('') + '</tr>');
+    out.push('<tr>' + td(CSS.h, 'No') + data.workers.map(function () { return td(CSS.h, 'Place'); }).join('') + td(WARN, 'Powtórki') + '</tr>');
+    out = out.concat(rows); out.push('<tr>' + td('', '', ' colspan="' + (W + 2) + '"') + '</tr>');
+    row = first + N + 1;
+  });
+  return '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><meta name="ProgId" content="Excel.Sheet"></head><body><table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;">' + out.join('') + '</table></body></html>';
 }
 function weekText(data, wk) {
   return weekRows(data, wk).map(function (r) { return r.map(function (c) { return String(c[1]).replace(/[\t\r\n]+/g, ' '); }).join('\t'); }).join('\r\n');
@@ -201,21 +255,26 @@ if (typeof document !== 'undefined') {
   var pokaz = function (i) {
     wybrany = i; $('stan').textContent = '';
     Array.prototype.forEach.call($('tygodnie').children, function (b, k) { b.setAttribute('aria-pressed', k === i ? 'true' : 'false'); });
-    $('tabela').innerHTML = weekHtml(dane, dane.weeks[i]);
+    var wk = dane.weeks[i], l = [];
+    wk.dups.forEach(function (d, di) { Object.keys(d).forEach(function (k) {
+      l.push(DAYS[di] + ' ' + fmtFull(addDays(wk.monday, di)) + ': <b>' + esc(d[k].place) + '</b> (' + esc(d[k].who.join(', ')) + ')');
+    }); });
+    $('powtorki').innerHTML = l.length ? 'To samo miejsce w ten sam dzień, zaznaczone na czerwono:<br>' + l.join('<br>') : 'W tym tygodniu nic się nie powtarza w ten sam dzień.';
+    $('tabela').innerHTML = weekHtml(dane, wk);
   };
   $('kopiuj').addEventListener('click', function () {
-    var wk = dane.weeks[wybrany], html = weekHtml(dane, wk), text = weekText(dane, wk);
-    var ok = function () { $('stan').textContent = 'Skopiowane. W Excelu kliknij komórkę A1 i naciśnij Ctrl+V.'; };
-    var drugi = function () { // starszy sposób, gdy przeglądarka nie pozwala na nowy
-      var r = document.createRange(), s = window.getSelection(), done = false;
-      var h = function (e) { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); done = true; };
-      r.selectNodeContents($('tabela')); s.removeAllRanges(); s.addRange(r);
-      document.addEventListener('copy', h); try { document.execCommand('copy'); } catch (e) {} document.removeEventListener('copy', h);
-      if (done) { s.removeAllRanges(); ok(); } else $('stan').textContent = 'Tabela jest zaznaczona. Naciśnij Ctrl+C.';
-    };
+    var wk = dane.weeks[wybrany], html = copyHtml(dane, wk), text = weekText(dane, wk), done = false;
+    var ok = function () { $('stan').textContent = 'Skopiowane. W Excelu kliknij komórkę A1 w pustym arkuszu i naciśnij Ctrl+V. Gdy potem miejsce powtórzy się w jednym dniu, przy tym dniu pojawi się czerwony napis.'; };
+    // Ten sposób kopiuje całość razem z wzorami. Nowszy sposób przeglądarki wzory wycina, więc jest tylko na wypadek kłopotów.
+    var h = function (e) { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); done = true; };
+    var r = document.createRange(), sel = window.getSelection();
+    r.selectNodeContents($('tabela')); sel.removeAllRanges(); sel.addRange(r);
+    document.addEventListener('copy', h); try { document.execCommand('copy'); } catch (e) {} document.removeEventListener('copy', h);
+    if (done) { sel.removeAllRanges(); ok(); return; }
+    var kiepsko = function () { $('stan').textContent = 'Tabela jest zaznaczona. Naciśnij Ctrl+C.'; };
     if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
-      navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]).then(ok, drugi);
-    } else drugi();
+      navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]).then(ok, kiepsko);
+    } else kiepsko();
   });
   document.getElementById('plik').addEventListener('change', function (ev) {
     var f = ev.target.files[0], info = document.getElementById('info');
@@ -232,6 +291,7 @@ if (typeof document !== 'undefined') {
         fileName = 'workplan_' + fmtFull(first).replace(/\./g, '-') + '_' + fmtFull(last).replace(/\./g, '-') + '.xls';
         info.innerHTML = 'Zadań: <b>' + data.total + '</b><br>Pracowników: <b>' + data.workers.length + '</b> (' + esc(data.workers.join(', ')) + ')<br>' +
           'Tygodni (zakładek): <b>' + data.weeks.length + '</b><br>Zakres: ' + fmtFull(first) + ' – ' + fmtFull(last) +
+          '<br>Powtórki w ten sam dzień: <b>' + data.dups + '</b>' +
           (data.bad ? '<br><span class="err">Pominięte wiersze bez poprawnej daty: ' + data.bad + '</span>' : '');
         // Zakładki tygodni; od razu otwarty bieżący tydzień, a jak go nie ma, to pierwszy.
         dane = data; $('tygodnie').innerHTML = '';
@@ -239,6 +299,7 @@ if (typeof document !== 'undefined') {
         data.weeks.forEach(function (wk, i) {
           if (wk.monday.getTime() === dzis) start = i;
           var b = document.createElement('button'); b.type = 'button'; b.textContent = weekName(wk);
+          if (wk.dupN) { var q = document.createElement('span'); q.className = 'ile'; q.textContent = wk.dupN; q.title = 'Powtórki w tym tygodniu'; b.appendChild(q); }
           b.addEventListener('click', function () { pokaz(i); }); $('tygodnie').appendChild(b);
         });
         document.body.className = 'wynik'; $('wynik').hidden = false; pokaz(start);
