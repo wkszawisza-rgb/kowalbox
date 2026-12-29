@@ -1,8 +1,58 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KowalBox</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KowalBox</title>
+<link rel="icon" href="/ikona.svg" type="image/svg+xml">
+<style>
+  html,body{margin:0;height:100%}
+  body{display:grid;place-items:center;background:#070B14 repeating-linear-gradient(90deg,#0b1736 0 124px,#070d1f 124px 248px);color:#eef2ff;font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{background:#070b14;border-radius:16px;padding:32px;width:min(360px,calc(100vw - 80px));text-align:center}
+  img{width:72px;height:72px;border-radius:16px}
+  h1{font-size:40px;margin:14px 0 4px;letter-spacing:.5px}
+  p{margin:0 0 24px;color:#aab6d6}
+  a.btn{display:block;background:#2563eb;color:#fff;text-decoration:none;font-weight:700;font-size:20px;padding:16px;border-radius:10px}
+  a.btn:hover,a.btn:focus{background:#1d4ed8}
+  small{display:block;margin-top:18px;color:#7f8cb0;font-size:13px}
+  button.btn{display:block;width:100%;border:0;cursor:pointer;background:#2563eb;color:#fff;font:inherit;font-weight:700;font-size:20px;padding:16px;border-radius:10px}
+  a.mimo{display:inline-block;margin-top:14px;color:#aab6d6;font-size:15px}
+  [hidden]{display:none!important}
+</style>
+</head>
 <body>
-<p><a href="https://wrzutki.tailf125d5.ts.net/">Wejdź do KowalBox</a></p>
-<script>location.replace('https://wrzutki.tailf125d5.ts.net' + location.pathname + location.search + location.hash)</script>
+<main>
+  <img src="/ikona.png" alt="Logo KowalBox">
+  <h1>KowalBox</h1>
+  <div id="wejscie"><p>Otwieram…</p><a class="mimo" href="https://wrzutki.tailf125d5.ts.net/">Wejdź do KowalBox</a></div>
+  <div id="przerwa" role="status" hidden>
+    <p><strong>Chwilowa przerwa</strong><br>Serwer jest teraz wyłączony. Zostaw tę stronę otwartą albo kliknij swój link później.</p>
+    <button class="btn" type="button">Sprawdź ponownie</button>
+    <a class="mimo" href="https://wrzutki.tailf125d5.ts.net/">Spróbuj mimo to</a>
+    <small id="info">Sprawdzam sam co 30 sekund.</small>
+  </div>
+</main>
+<script>
+(function () {
+  var APP = 'https://wrzutki.tailf125d5.ts.net', cel = APP + location.pathname + location.search + location.hash, we = document.getElementById('wejscie'), pr = document.getElementById('przerwa'), info = document.getElementById('info'), t;
+  document.querySelectorAll('a.mimo').forEach(function (a) { a.href = cel; });
+  // Mały obrazek z serwera: wczyta się, gdy serwer działa. Gdy jest wyłączony, pokazujemy przerwę.
+  function dziala(tak, nie) {
+    var o = new Image(), koniec = false, t = setTimeout(function () { odp(nie); }, 10000);
+    function odp(f) { if (koniec) return; koniec = true; clearTimeout(t); f(); }
+    o.onload = function () { odp(tak); }; o.onerror = function () { odp(nie); };
+    o.src = APP + '/ikona.svg?s=' + Date.now();
+  }
+  function sprawdz() {
+    clearTimeout(t);
+    dziala(function () { location.replace(cel); }, function () {
+      we.hidden = true; pr.hidden = false; info.textContent = 'Sprawdzam sam co 30 sekund.'; t = setTimeout(sprawdz, 30000);
+    });
+  }
+  pr.querySelector('button').onclick = function () { info.textContent = 'Sprawdzam…'; sprawdz(); };
+  sprawdz();
+})();
+</script>
 </body>
 </html>
