@@ -12,6 +12,16 @@
   button { padding: 10px 18px; font-size: 15px; margin-top: 12px; }
   #info { margin-top: 18px; line-height: 1.6; }
   .err { color: #b00020; font-weight: bold; }
+  body.wynik { max-width: none; margin: 24px 0; }
+  #tygodnie { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 12px; }
+  #tygodnie button { margin: 0; padding: 8px 12px; font-size: 14px; border: 1px solid #9aa5b8; border-radius: 6px; background: #fff; cursor: pointer; }
+  #tygodnie button[aria-pressed="true"] { background: #1f4e9c; border-color: #1f4e9c; color: #fff; font-weight: bold; }
+  #kopiuj { background: #1f7a3d; color: #fff; border: 0; border-radius: 6px; font-weight: bold; cursor: pointer; }
+  #pobierz { background: #fff; border: 1px solid #9aa5b8; border-radius: 6px; cursor: pointer; margin-left: 8px; }
+  #stan { margin-left: 12px; color: #1f7a3d; font-weight: bold; }
+  #tabela { overflow-x: auto; margin-top: 16px; }
+  #tabela table { font-size: 14px; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -20,7 +30,11 @@
 <p>Plik zostaje na tym komputerze. Strona niczego nie wysyła.</p>
 <input type="file" id="plik" accept=".csv,.CSV,.txt">
 <div id="info"></div>
-<button id="pobierz" style="display:none">Pobierz Excel</button>
+<div id="wynik" hidden>
+  <div id="tygodnie" role="group" aria-label="Wybierz tydzień"></div>
+  <button id="kopiuj">Kopiuj ten tydzień</button><button id="pobierz">Pobierz wszystko jako Excel</button><span id="stan" role="status"></span>
+  <div id="tabela"></div>
+</div>
 
 <script>
 // ---------- logika ----------
@@ -142,12 +156,69 @@ function buildXml(data) {
   return out.join('\n');
 }
 
+// ---------- tabela na stronie i do schowka ----------
+function weekName(wk) { var iw = isoWeek(wk.monday); return iw.year + '-T' + pad(iw.week) + ' ' + fmt(wk.monday) + '-' + fmt(addDays(wk.monday, 6)); }
+// Te same wiersze co w pliku Excel: [styl, tekst, ile kolumn]
+function weekRows(data, wk) {
+  var W = data.workers, out = [];
+  wk.days.forEach(function (day, di) {
+    var maxRows = 0;
+    W.forEach(function (w) { if (day[w] && day[w].length > maxRows) maxRows = day[w].length; });
+    out.push([['day', DAYS[di] + ' ' + fmtFull(addDays(wk.monday, di)), W.length + 1]]);
+    out.push([['', '', 1]].concat(W.map(function (w) { return ['wk', w, 1]; })));
+    out.push([['h', 'No', 1]].concat(W.map(function () { return ['h', 'Place', 1]; })));
+    for (var i = 0; i < Math.max(maxRows, 15); i++) {
+      out.push([['n', i + 1, 1]].concat(W.map(function (w) {
+        var e = day[w] && day[w][i];
+        return ['c', e ? e.place + (e.n > 1 ? ' (' + e.n + ')' : '') : '', 1];
+      })));
+    }
+    out.push([['', '', W.length + 1]]);
+  });
+  return out;
+}
+var LINIA = 'border:1px solid #000;', CSS = {
+  day: 'font-weight:bold;font-size:12pt;background:#D9E1F2;text-align:left;',
+  wk: LINIA + 'font-weight:bold;text-align:center;background:#F2F2F2;',
+  h: LINIA + 'font-weight:bold;text-align:left;', c: LINIA + 'text-align:left;', n: LINIA + 'text-align:center;', '': '' };
+function weekHtml(data, wk) {
+  return '<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;">' + weekRows(data, wk).map(function (r) {
+    return '<tr>' + r.map(function (c) {
+      // mso-number-format: Excel zostawia tekst tekstem, np. 1-2 nie zmienia się w datę
+      return '<td' + (c[2] > 1 ? ' colspan="' + c[2] + '"' : '') + ' style="' + CSS[c[0]] + 'white-space:nowrap;padding:2px 6px;height:15pt;' + (c[0] === 'n' ? '' : "mso-number-format:'\\@';") + '">' + esc(c[1]) + '</td>';
+    }).join('') + '</tr>';
+  }).join('') + '</table>';
+}
+function weekText(data, wk) {
+  return weekRows(data, wk).map(function (r) { return r.map(function (c) { return String(c[1]).replace(/[\t\r\n]+/g, ' '); }).join('\t'); }).join('\r\n');
+}
+
 // ---------- strona ----------
 if (typeof document !== 'undefined') {
-  var xmlOut = '', fileName = 'workplan.xls';
+  var xmlOut = '', fileName = 'workplan.xls', dane = null, wybrany = 0;
+  var $ = function (id) { return document.getElementById(id); };
+  var pokaz = function (i) {
+    wybrany = i; $('stan').textContent = '';
+    Array.prototype.forEach.call($('tygodnie').children, function (b, k) { b.setAttribute('aria-pressed', k === i ? 'true' : 'false'); });
+    $('tabela').innerHTML = weekHtml(dane, dane.weeks[i]);
+  };
+  $('kopiuj').addEventListener('click', function () {
+    var wk = dane.weeks[wybrany], html = weekHtml(dane, wk), text = weekText(dane, wk);
+    var ok = function () { $('stan').textContent = 'Skopiowane. W Excelu kliknij komórkę A1 i naciśnij Ctrl+V.'; };
+    var drugi = function () { // starszy sposób, gdy przeglądarka nie pozwala na nowy
+      var r = document.createRange(), s = window.getSelection(), done = false;
+      var h = function (e) { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); done = true; };
+      r.selectNodeContents($('tabela')); s.removeAllRanges(); s.addRange(r);
+      document.addEventListener('copy', h); try { document.execCommand('copy'); } catch (e) {} document.removeEventListener('copy', h);
+      if (done) { s.removeAllRanges(); ok(); } else $('stan').textContent = 'Tabela jest zaznaczona. Naciśnij Ctrl+C.';
+    };
+    if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+      navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]).then(ok, drugi);
+    } else drugi();
+  });
   document.getElementById('plik').addEventListener('change', function (ev) {
-    var f = ev.target.files[0], info = document.getElementById('info'), btn = document.getElementById('pobierz');
-    btn.style.display = 'none'; info.innerHTML = '';
+    var f = ev.target.files[0], info = document.getElementById('info');
+    $('wynik').hidden = true; document.body.className = ''; info.innerHTML = '';
     if (!f) return;
     var r = new FileReader();
     r.onload = function () {
@@ -162,7 +233,15 @@ if (typeof document !== 'undefined') {
         info.innerHTML = 'Zadań: <b>' + data.total + '</b><br>Pracowników: <b>' + data.workers.length + '</b> (' + esc(data.workers.join(', ')) + ')<br>' +
           'Tygodni (zakładek): <b>' + data.weeks.length + '</b><br>Zakres: ' + fmtFull(first) + ' – ' + fmtFull(last) +
           (data.bad ? '<br><span class="err">Pominięte wiersze bez poprawnej daty: ' + data.bad + '</span>' : '');
-        btn.style.display = 'inline-block';
+        // Zakładki tygodni; od razu otwarty bieżący tydzień, a jak go nie ma, to pierwszy.
+        dane = data; $('tygodnie').innerHTML = '';
+        var t = new Date(), dzis = mondayOf(new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()))).getTime(), start = 0;
+        data.weeks.forEach(function (wk, i) {
+          if (wk.monday.getTime() === dzis) start = i;
+          var b = document.createElement('button'); b.type = 'button'; b.textContent = weekName(wk);
+          b.addEventListener('click', function () { pokaz(i); }); $('tygodnie').appendChild(b);
+        });
+        document.body.className = 'wynik'; $('wynik').hidden = false; pokaz(start);
       } catch (e) { info.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
     };
     r.readAsText(f, 'UTF-8');
